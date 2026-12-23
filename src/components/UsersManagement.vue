@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { isAdminUser, type ViewerUser } from '../utils/viewerScope'
 import { apiFetch } from '../utils/apiClient'
 
@@ -46,6 +46,37 @@ const showModal = ref<boolean>(false)
 const isEditing = ref<boolean>(false)
 const isSaving = ref<boolean>(false)
 const modalError = ref<string>('')
+
+// Toast flotante superior derecho con paleta de Ahorro Luxury
+const toast = ref<{
+  visible: boolean
+  title: string
+  subtitle: string
+  type: 'success' | 'error'
+}>({
+  visible: false,
+  title: '',
+  subtitle: '',
+  type: 'success'
+})
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+const closeToast = () => {
+  toast.value.visible = false
+  if (toastTimer) {
+    clearTimeout(toastTimer)
+    toastTimer = null
+  }
+}
+
+const showToast = (title: string, subtitle = '', type: 'success' | 'error' = 'success') => {
+  if (toastTimer) clearTimeout(toastTimer)
+  toast.value = { visible: true, title, subtitle, type }
+  toastTimer = setTimeout(() => {
+    toast.value.visible = false
+    toastTimer = null
+  }, 4200)
+}
 
 const today = new Date().toISOString().substring(0, 10)
 
@@ -324,10 +355,15 @@ const submitUser = async () => {
     }
 
     showModal.value = false
-    if (!isEditing.value && data.temporaryPassword && form.value.canLogin) {
-      alert(
-        `Usuario creado exitosamente.\n\nContraseña temporal de primer ingreso:\n${data.temporaryPassword}\n\nEntrégala al socio; el sistema le pedirá cambiarla al iniciar sesión.`
+    if (!isEditing.value) {
+      showToast(
+        'Usuario creado con éxito',
+        form.value.canLogin
+          ? 'El socio puede iniciar sesión con su documento de identidad.'
+          : 'El socio fue registrado correctamente.'
       )
+    } else {
+      showToast('Usuario actualizado con éxito', 'Los cambios del socio fueron guardados.')
     }
     await loadData()
   } catch (err: any) {
@@ -351,14 +387,22 @@ const toggleStatus = async (user: PartnerUser) => {
     }
 
     user.partnerStatus = newStatus
+    showToast(
+      newStatus === 1 ? 'Socio activado con éxito' : 'Socio desactivado con éxito',
+      user.fullName
+    )
   } catch (err) {
-    alert(err instanceof Error ? err.message : 'Error al cambiar el estado del socio.')
+    showToast(
+      'No se pudo actualizar el estado',
+      err instanceof Error ? err.message : 'Intenta nuevamente.',
+      'error'
+    )
   }
 }
 
 // Restablecer contraseña
 const resetPassword = async (user: PartnerUser) => {
-  if (!confirm(`¿Generar una nueva contraseña temporal para ${user.fullName}?`)) return
+  if (!confirm(`¿Restablecer la contraseña de ${user.fullName} a su documento de identidad?`)) return
   try {
     const res = await apiFetch('/api/users/reset-password', {
       method: 'POST',
@@ -366,15 +410,16 @@ const resetPassword = async (user: PartnerUser) => {
     })
     const data = await res.json()
     if (res.ok && data.success) {
-      const tempPassText = data.temporaryPassword
-        ? `\n\nNueva contraseña temporal:\n${data.temporaryPassword}\n\nEntrégala al usuario; deberá cambiarla al iniciar sesión.`
-        : ''
-      alert(`Contraseña de ${user.fullName} restablecida exitosamente.${tempPassText}`)
+      showToast(
+        'Contraseña restablecida con éxito',
+        `${user.fullName} puede ingresar nuevamente con su documento.`
+      )
     } else {
-      alert(data.message || 'No se pudo restablecer la contraseña.')
+      showToast('No se pudo restablecer la contraseña', data.message || 'Intenta nuevamente.', 'error')
     }
   } catch (err) {
     console.error('Error al restablecer contraseña:', err)
+    showToast('Error al restablecer contraseña', 'Ocurrió un problema de conexión.', 'error')
   }
 }
 
@@ -396,10 +441,41 @@ const getFrequencyLabel = (days: number) => {
 onMounted(() => {
   loadData()
 })
+
+onUnmounted(() => {
+  if (toastTimer) clearTimeout(toastTimer)
+})
 </script>
 
 <template>
   <div class="users-view">
+    <!-- Toast flotante superior derecho -->
+    <Transition name="toast-slide">
+      <div
+        v-if="toast.visible"
+        role="status"
+        aria-live="polite"
+        :class="['luxury-toast', toast.type]"
+      >
+        <div class="toast-icon-wrap" aria-hidden="true">
+          <svg v-if="toast.type === 'success'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+          <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+          </svg>
+        </div>
+        <div class="toast-body">
+          <strong class="toast-title">{{ toast.title }}</strong>
+          <span v-if="toast.subtitle" class="toast-subtitle">{{ toast.subtitle }}</span>
+        </div>
+        <button type="button" class="toast-close" @click="closeToast" aria-label="Cerrar notificación">
+          ✕
+        </button>
+      </div>
+    </Transition>
     <!-- Cabecera -->
     <div class="view-header">
       <div>
@@ -817,7 +893,107 @@ th { background-color: #f7fafc; color: var(--color-primary); font-weight: 700; f
 .btn-save { background: var(--color-secondary); color: #fff; border: none; padding: 0.7rem 1.4rem; border-radius: 6px; font-weight: 700; cursor: pointer; }
 .btn-save:disabled { opacity: 0.5; }
 
+.luxury-toast {
+  position: fixed;
+  top: 1.4rem;
+  right: 1.5rem;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 290px;
+  max-width: 410px;
+  padding: 0.95rem 1.1rem;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #081c2d 0%, #0f2c44 100%);
+  color: #f5f7fa;
+  border: 1px solid rgba(42, 163, 132, 0.42);
+  border-left: 5px solid var(--color-secondary-bright, #2aa384);
+  box-shadow: 0 18px 36px -10px rgba(8, 28, 45, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+}
+
+.luxury-toast.error {
+  border-color: rgba(229, 62, 62, 0.45);
+  border-left-color: #e53e3e;
+}
+
+.toast-icon-wrap {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: grid;
+  place-content: center;
+  background: linear-gradient(135deg, var(--color-secondary, #1f7a63) 0%, var(--color-secondary-bright, #2aa384) 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 14px -4px rgba(31, 122, 99, 0.65);
+}
+
+.luxury-toast.error .toast-icon-wrap {
+  background: linear-gradient(135deg, #c53030 0%, #e53e3e 100%);
+  box-shadow: 0 6px 14px -4px rgba(229, 62, 62, 0.55);
+}
+
+.toast-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.toast-subtitle {
+  font-size: 0.8rem;
+  color: rgba(244, 247, 250, 0.8);
+  line-height: 1.35;
+}
+
+.toast-close {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(244, 247, 250, 0.82);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: grid;
+  place-content: center;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.toast-close:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.toast-slide-enter-active,
+.toast-slide-leave-active {
+  transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.toast-slide-enter-from,
+.toast-slide-leave-to {
+  opacity: 0;
+  transform: translate3d(18px, -10px, 0) scale(0.97);
+}
+
 @media (max-width: 720px) {
+  .luxury-toast {
+    top: 1rem;
+    right: 0.85rem;
+    left: 0.85rem;
+    min-width: 0;
+    max-width: none;
+  }
   .modal-overlay { padding: 0.85rem; }
   .modal-box { padding: 1.25rem; }
   .form-row { grid-template-columns: 1fr; }
